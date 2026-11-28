@@ -1707,4 +1707,79 @@ private fun CollapsibleSection(
             }
         }
     }
+}@Composable
+private fun TimePickerField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    palette: SecurPalette
+) {
+    val context = LocalContext.current
+    val openPicker = {
+        val parts = value.split(":")
+        val now = LocalTime.now()
+        val initH = parts.getOrNull(0)?.toIntOrNull() ?: now.hour
+        val initM = parts.getOrNull(1)?.toIntOrNull() ?: now.minute
+        TimePickerDialog(
+            context,
+            { _, h, m -> onValueChange(String.format(Locale.US, "%02d:%02d", h, m)) },
+            initH,
+            initM,
+            true
+        ).show()
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        FieldLabel(label, palette)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.recessed)
+                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                .clickable(onClick = openPicker)
+                .padding(start = 13.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = value,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 15.sp,
+                color = palette.textMain
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(palette.cardElevated)
+                        .border(1.dp, palette.border, CircleShape)
+                        .clickable { onValueChange(currentTime24()) }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "NOW",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 10.sp,
+                        color = palette.textMain
+                    )
+                }
+                if (value.isNotEmpty()) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = palette.textMuted,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clickable { onValueChange("") }
+                    )
+                }
+                Icon(Icons.Rounded.AccessTime, null, tint = palette.textMuted, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
 }
+
