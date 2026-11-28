@@ -403,7 +403,7 @@ fun SecurLogApp(storage: SecurLogStorage) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "$veh //${drv.ifBlank { "Unknown Driver" }}",
+                                text = "$veh // ${drv.ifBlank { "Unknown Driver" }}",
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
                                 color = palette.textMain
@@ -1067,3 +1067,644 @@ private fun ConfigScreen(
 
     Column(
         modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp)
+            .padding(top = 14.dp, bottom = 110.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        CollapsibleSection("1. ESCORT PROFILE", openSection == 1, palette, { openSection = if (openSection == 1) 0 else 1 }) {
+            Text(profile.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = palette.textMain)
+            Text(
+                text = if (profile.id.isNotBlank()) "ID: ${profile.id}" else "ID: Unassigned",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                color = palette.textMuted,
+                modifier = Modifier.padding(top = 3.dp, bottom = 12.dp)
+            )
+            SecondaryGlassButton("EDIT PROFILE DETAILS", Icons.Rounded.Person, palette, onEditProfile)
+        }
+
+        CollapsibleSection("2. FONT & SPACING", openSection == 2, palette, { openSection = if (openSection == 2) 0 else 2 }) {
+            FieldLabel("SELECT LAYOUT DENSITY", palette)
+            SegmentedToggle(
+                options = AppSpacing.entries.map { it.label to it },
+                selectedValue = spacing,
+                palette = palette,
+                onSelect = onSpacingChange
+            )
+        }
+
+        CollapsibleSection("3. THEME PRESETS", openSection == 3, palette, { openSection = if (openSection == 3) 0 else 3 }) {
+            FieldLabel("SELECT COLOR THEME", palette)
+            SegmentedToggle(
+                options = AppTheme.entries.map { it.label to it },
+                selectedValue = theme,
+                palette = palette,
+                onSelect = onThemeChange
+            )
+        }
+
+        CollapsibleSection("4. WALLPAPER & BACKGROUND", openSection == 4, palette, { openSection = if (openSection == 4) 0 else 4 }) {
+            SecondaryGlassButton("CHOOSE WALLPAPER IMAGE", Icons.Rounded.Image, palette, onPickWallpaper)
+            Spacer(Modifier.height(8.dp))
+            SecondaryGlassButton("REMOVE WALLPAPER", Icons.Rounded.Delete, palette, onClearWallpaper)
+        }
+
+        CollapsibleSection("5. DATABASE MANAGEMENT", openSection == 5, palette, { openSection = if (openSection == 5) 0 else 5 }) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.recessed)
+                    .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("STORAGE ENGINE", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = palette.textMuted)
+                Text("NATIVE OFFLINE", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, color = palette.success)
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(modifier = Modifier.weight(1f)) {
+                    SecondaryGlassButton("EXPORT JSON", Icons.Rounded.Download, palette, onExportJson)
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    SecondaryGlassButton("IMPORT JSON", Icons.Rounded.Upload, palette, onImportJson)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.dangerSoft)
+                    .border(1.dp, palette.danger.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .clickable(onClick = onPurgeAll),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Warning, null, tint = palette.danger, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "PURGE LOCAL RECORDS",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    color = palette.danger
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CheckInSheet(
+    palette: SecurPalette,
+    initialTime: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var timeIn by remember { mutableStateOf(initialTime) }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = palette.modal,
+        contentColor = palette.textMain
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Text(
+                text = "CONFIRM RETURN TIME",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 14.sp,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Set check-in time for active trip",
+                fontSize = 12.sp,
+                color = palette.textMuted,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 14.dp),
+                textAlign = TextAlign.Center
+            )
+            TimePickerField("TIME IN", timeIn, { timeIn = it }, palette)
+            Spacer(Modifier.height(16.dp))
+            PrimaryGlassButton("CONFIRM CHECK IN", Icons.Rounded.CheckCircle, palette) {
+                if (timeIn.isNotBlank()) onConfirm(timeIn)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProfileSheet(
+    profile: EscortProfile,
+    palette: SecurPalette,
+    onDismiss: () -> Unit,
+    onSave: (EscortProfile) -> Unit
+) {
+    var name by remember { mutableStateOf(if (profile.name == "Security Escort") "" else profile.name) }
+    var badgeId by remember { mutableStateOf(profile.id) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = palette.modal,
+        contentColor = palette.textMain
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Text(
+                text = "ESCORT PROFILE",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 14.sp,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(14.dp))
+            GlassField("ESCORT NAME", name, { name = it }, palette)
+            Spacer(Modifier.height(12.dp))
+            GlassField("BADGE ID", badgeId, { badgeId = it }, palette, mono = true)
+            Spacer(Modifier.height(16.dp))
+            PrimaryGlassButton("SAVE PROFILE", Icons.Rounded.CheckCircle, palette) {
+                onSave(EscortProfile(name.trim().ifBlank { "Security Escort" }, badgeId.trim()))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditTripSheet(
+    log: TripLog,
+    palette: SecurPalette,
+    spacing: AppSpacing,
+    onDismiss: () -> Unit,
+    onSave: (TripLog) -> Unit
+) {
+    val first = log.passengers.firstOrNull() ?: Passenger()
+    var primaryName by remember { mutableStateOf(first.name) }
+    var direction by remember { mutableStateOf(first.type) }
+    var primaryId by remember { mutableStateOf(first.id) }
+    var primaryDest by remember { mutableStateOf(first.dest) }
+    val extras = remember { mutableStateListOf<Passenger>().apply { addAll(log.passengers.drop(1)) } }
+    var vehNum by remember { mutableStateOf(log.vehNum) }
+    var driverName by remember { mutableStateOf(log.driverName) }
+    var timeOut by remember { mutableStateOf(log.timeOut) }
+    var timeIn by remember { mutableStateOf(log.timeIn) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = palette.modal,
+        contentColor = palette.textMain
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Text(
+                text = "EDIT TRIP RECORD",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 14.sp,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(14.dp))
+            GlassField("FULL NAME", primaryName, { primaryName = it }, palette)
+            Spacer(Modifier.height(spacing.fieldGap))
+            FieldLabel("TRIP DIRECTION", palette)
+            SegmentedToggle(listOf("PICK" to "Pick", "DROP" to "Drop"), direction, palette) { direction = it }
+            Spacer(Modifier.height(spacing.fieldGap))
+            GlassField("ID NUMBER", primaryId, { primaryId = it }, palette, mono = true)
+            Spacer(Modifier.height(spacing.fieldGap))
+            GlassField("DESTINATION", primaryDest, { primaryDest = it }, palette)
+            Spacer(Modifier.height(spacing.fieldGap))
+
+            extras.forEachIndexed { idx, p ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FieldLabel("PASSENGER ${idx + 2}", palette)
+                    Text(
+                        text = "REMOVE",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.danger,
+                        modifier = Modifier.clickable { extras.removeAt(idx) }
+                    )
+                }
+                GlassField("FULL NAME", p.name, { extras[idx] = p.copy(name = it) }, palette)
+                Spacer(Modifier.height(6.dp))
+                GlassField("ID NUMBER", p.id, { extras[idx] = p.copy(id = it) }, palette, mono = true)
+                Spacer(Modifier.height(6.dp))
+                GlassField("DESTINATION", p.dest, { extras[idx] = p.copy(dest = it) }, palette)
+                Spacer(Modifier.height(10.dp))
+            }
+            SecondaryGlassButton("ADD PASSENGER", Icons.Rounded.Add, palette) { extras.add(Passenger()) }
+            Spacer(Modifier.height(spacing.fieldGap))
+            GlassField("VEHICLE NUMBER", vehNum, { vehNum = it }, palette, mono = true)
+            Spacer(Modifier.height(spacing.fieldGap))
+            GlassField("DRIVER NAME", driverName, { driverName = it }, palette)
+            Spacer(Modifier.height(spacing.fieldGap))
+            TimePickerField("TIME OUT", timeOut, { timeOut = it }, palette)
+            Spacer(Modifier.height(spacing.fieldGap))
+            TimePickerField("TIME IN", timeIn, { timeIn = it }, palette)
+            Spacer(Modifier.height(16.dp))
+
+            PrimaryGlassButton("UPDATE RECORD", Icons.Rounded.Edit, palette) {
+                val updatedPax = buildList {
+                    add(Passenger(primaryName.trim().ifBlank { "Primary Passenger" }, primaryId.trim(), primaryDest.trim(), direction))
+                    extras.forEach { p ->
+                        if (p.name.isNotBlank() || p.id.isNotBlank() || p.dest.isNotBlank()) {
+                            add(Passenger(p.name.trim().ifBlank { "Additional Passenger" }, p.id.trim(), p.dest.trim(), direction))
+                        }
+                    }
+                }
+                onSave(
+                    log.copy(
+                        passengers = updatedPax,
+                        vehNum = vehNum.trim(),
+                        driverName = driverName.trim(),
+                        timeOut = timeOut,
+                        timeIn = timeIn
+                    )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmDangerDialog(
+    title: String,
+    message: String,
+    palette: SecurPalette,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.modal,
+        titleContentColor = palette.textMain,
+        textContentColor = palette.textMuted,
+        title = { Text(title, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp) },
+        text = { Text(message, fontSize = 13.sp) },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White)
+            ) {
+                Text("CONFIRM", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("CANCEL", fontFamily = FontFamily.Monospace, color = palette.textMuted)
+            }
+        }
+    )
+}
+
+// ==================== REUSABLE GLASS UI COMPONENTS ====================
+
+@Composable
+private fun GlassCard(
+    palette: SecurPalette,
+    pad: androidx.compose.ui.unit.Dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 13.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(palette.card)
+            .border(1.dp, palette.border, RoundedCornerShape(20.dp))
+            .padding(pad),
+        content = content
+    )
+}
+
+@Composable
+private fun SectionTitle(text: String, palette: SecurPalette) {
+    Text(
+        text = text,
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 10.5.sp,
+        letterSpacing = 0.9.sp,
+        color = palette.textMuted,
+        modifier = Modifier.padding(bottom = 10.dp)
+    )
+}
+
+@Composable
+private fun FieldLabel(text: String, palette: SecurPalette) {
+    Text(
+        text = text,
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 10.sp,
+        letterSpacing = 0.6.sp,
+        color = palette.textMuted,
+        modifier = Modifier.padding(bottom = 6.dp)
+    )
+}
+
+@Composable
+private fun GlassField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    palette: SecurPalette,
+    mono: Boolean = false
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        FieldLabel(label, palette)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 46.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.recessed)
+                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                .padding(horizontal = 13.dp, vertical = 12.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = palette.textMain,
+                    fontSize = 15.sp,
+                    fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default
+                ),
+                cursorBrush = SolidColor(palette.textMain),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun TimePickerField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    palette: SecurPalette
+) {
+    val context = LocalContext.current
+    val openPicker = {
+        val parts = value.split(":")
+        val now = LocalTime.now()
+        val initH = parts.getOrNull(0)?.toIntOrNull() ?: now.hour
+        val initM = parts.getOrNull(1)?.toIntOrNull() ?: now.minute
+        TimePickerDialog(
+            context,
+            { _, h, m -> onValueChange(String.format(Locale.US, "%02d:%02d", h, m)) },
+            initH,
+            initM,
+            true
+        ).show()
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        FieldLabel(label, palette)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.recessed)
+                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                .clickable(onClick = openPicker)
+                .padding(horizontal = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = value,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 15.sp,
+                color = palette.textMain
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (value.isNotEmpty()) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = palette.textMuted,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clickable { onValueChange("") }
+                    )
+                }
+                Icon(Icons.Rounded.AccessTime, null, tint = palette.textMuted, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> SegmentedToggle(
+    options: List<Pair<String, T>>,
+    selectedValue: T,
+    palette: SecurPalette,
+    onSelect: (T) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(palette.recessed)
+            .border(1.dp, palette.border, CircleShape)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        options.forEach { (label, value) ->
+            val selected = value == selectedValue
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) palette.segActiveBg else Color.Transparent)
+                    .clickable { onSelect(value) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    color = if (selected) palette.segActiveText else palette.textMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrimaryGlassButton(
+    text: String,
+    icon: ImageVector,
+    palette: SecurPalette,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = palette.ctaBg,
+            contentColor = palette.textInverse
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = text,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 12.sp,
+            letterSpacing = 0.8.sp
+        )
+    }
+}
+
+@Composable
+private fun SecondaryGlassButton(
+    text: String,
+    icon: ImageVector,
+    palette: SecurPalette,
+    onClick: () -> Unit
+) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, palette.border),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = palette.cardElevated,
+            contentColor = palette.textMain
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(46.dp)
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(
+            text = text,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp
+        )
+    }
+}
+
+@Composable
+private fun ActionChip(
+    text: String,
+    icon: ImageVector,
+    bg: Color,
+    border: Color,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .height(42.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, border, CircleShape)
+            .clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = text,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp,
+            color = tint
+        )
+    }
+}
+
+@Composable
+private fun CollapsibleSection(
+    title: String,
+    expanded: Boolean,
+    palette: SecurPalette,
+    onToggle: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(palette.card)
+            .border(1.dp, palette.border, RoundedCornerShape(20.dp))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.5.sp,
+                color = palette.textMain
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = palette.textMuted
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 16.dp)
+            ) {
+                HorizontalDivider(color = palette.border.copy(alpha = 0.5f), modifier = Modifier.padding(bottom = 12.dp))
+                content()
+            }
+        }
+    }
+}
