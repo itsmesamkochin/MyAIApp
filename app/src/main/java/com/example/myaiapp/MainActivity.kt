@@ -1,0 +1,1069 @@
+package com.example.myaiapp
+
+import android.app.TimePickerDialog
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val storage = SecurLogStorage(applicationContext)
+        setContent {
+            SecurLogApp(storage = storage)
+        }
+    }
+}
+
+private enum class NavTab(val label: String, val headerTitle: String, val icon: ImageVector) {
+    NEW("NEW", "ENTRY // 01", Icons.Rounded.AddBox),
+    LOGS("LOGS", "RECORDS // LOG", Icons.Rounded.ListAlt),
+    CONFIG("CONFIG", "CONFIG // USER", Icons.Rounded.Settings)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SecurLogApp(storage: SecurLogStorage) {
+    val context = LocalContext.current
+
+    var activeTab by remember { mutableStateOf(NavTab.NEW) }
+    var logs by remember { mutableStateOf(storage.loadLogs()) }
+    var profile by remember { mutableStateOf(storage.loadProfile()) }
+    var theme by remember { mutableStateOf(storage.loadTheme()) }
+    var spacing by remember { mutableStateOf(storage.loadSpacing()) }
+    var wallpaper by remember { mutableStateOf<Bitmap?>(storage.loadWallpaper()) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var clockText by remember { mutableStateOf(currentTime24()) }
+
+    // Modal states
+    var checkInTarget by remember { mutableStateOf<TripLog?>(null) }
+    var editTarget by remember { mutableStateOf<TripLog?>(null) }
+    var deleteTarget by remember { mutableStateOf<TripLog?>(null) }
+    var showProfileDialog by remember { mutableStateOf(false) }
+    var showPurgeDialog by remember { mutableStateOf(false) }
+    var vehicleMatches by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var onVehicleMatchSelected by remember { mutableStateOf<((String, String) -> Unit)?>(null) }
+
+    // Live 24h clock
+    LaunchedEffect(Unit) {
+        while (true) {
+            clockText = currentTime24()
+            delay(10_000)
+        }
+    }
+
+    // Export / Import / Wallpaper launchers
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(storage.exportBackupJson(profile, logs).toByteArray())
+                }
+                Toast.makeText(context, "Backup exported as JSON", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "Export failed", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Empty file")
+                val (importedLogs, importedProf) = storage.importBackupJson(text)
+                logs = importedLogs
+                storage.saveLogs(importedLogs)
+                if (importedProf != null) {
+                    profile = importedProf
+                    storage.saveProfile(importedProf)
+                }
+                Toast.makeText(context, "Imported ${importedLogs.size} record(s)", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "Invalid JSON backup file", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val wallpaperLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            val bmp = storage.saveWallpaperFromUri(uri)
+            if (bmp != null) {
+                wallpaper = bmp
+                Toast.makeText(context, "Wallpaper updated", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Could not load image", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val palette = paletteFor(theme)
+    val activeTripsCount = logs.count { it.timeIn.isBlank() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+    ) {
+        // Ambient radial light orbs
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(palette.orb1, Color.Transparent),
+                    center = Offset(size.width * 0.15f, size.height * 0.10f),
+                    radius = size.width * 0.7f
+                ),
+                center = Offset(size.width * 0.15f, size.height * 0.10f),
+                radius = size.width * 0.7f
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(palette.orb2, Color.Transparent),
+                    center = Offset(size.width * 0.88f, size.height * 0.85f),
+                    radius = size.width * 0.75f
+                ),
+                center = Offset(size.width * 0.88f, size.height * 0.85f),
+                radius = size.width * 0.75f
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(palette.orb3, Color.Transparent),
+                    center = Offset(size.width * 0.65f, size.height * 0.45f),
+                    radius = size.width * 0.55f
+                ),
+                center = Offset(size.width * 0.65f, size.height * 0.45f),
+                radius = size.width * 0.55f
+            )
+        }
+
+        // Optional custom wallpaper
+        wallpaper?.let { bmp ->
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(0.32f)
+            )
+        }
+
+        // Main Column: Header + Content
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            HeaderBar(
+                title = activeTab.headerTitle,
+                clockText = clockText,
+                activeTripsCount = activeTripsCount,
+                palette = palette,
+                onStatusClick = {
+                    Toast.makeText(
+                        context,
+                        "OFFLINE STORAGE • $activeTripsCount active trip(s)",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            )
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (activeTab) {
+                    NavTab.NEW -> NewEntryScreen(
+                        palette = palette,
+                        spacing = spacing,
+                        escortName = profile.name,
+                        allLogs = logs,
+                        onVehicleLookup = { matches, applyCallback ->
+                            vehicleMatches = matches
+                            onVehicleMatchSelected = applyCallback
+                        },
+                        onSaveEntry = { newLog ->
+                            val updated = listOf(newLog) + logs
+                            logs = updated
+                            storage.saveLogs(updated)
+                            activeTab = NavTab.LOGS
+                            Toast.makeText(context, "Trip entry saved", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+
+                    NavTab.LOGS -> LogsScreen(
+                        palette = palette,
+                        spacing = spacing,
+                        logs = logs,
+                        searchQuery = searchQuery,
+                        onSearchChange = { searchQuery = it },
+                        onCheckIn = { checkInTarget = it },
+                        onEdit = { editTarget = it },
+                        onDelete = { deleteTarget = it }
+                    )
+
+                    NavTab.CONFIG -> ConfigScreen(
+                        palette = palette,
+                        spacing = spacing,
+                        profile = profile,
+                        theme = theme,
+                        onEditProfile = { showProfileDialog = true },
+                        onThemeChange = {
+                            theme = it
+                            storage.saveTheme(it)
+                        },
+                        onSpacingChange = {
+                            spacing = it
+                            storage.saveSpacing(it)
+                        },
+                        onPickWallpaper = { wallpaperLauncher.launch("image/*") },
+                        onClearWallpaper = {
+                            storage.clearWallpaper()
+                            wallpaper = null
+                            Toast.makeText(context, "Wallpaper removed", Toast.LENGTH_SHORT).show()
+                        },
+                        onExportJson = {
+                            exportLauncher.launch("securlog-backup-${LocalDate.now()}.json")
+                        },
+                        onImportJson = {
+                            importLauncher.launch(arrayOf("application/json", "*/*"))
+                        },
+                        onPurgeAll = { showPurgeDialog = true }
+                    )
+                }
+            }
+        }
+
+        // Floating Spatial Bottom Dock
+        FloatingBottomDock(
+            activeTab = activeTab,
+            logsCount = logs.size,
+            palette = palette,
+            onSelect = { activeTab = it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        )
+
+        // ==================== MODALS ====================
+
+        // 1. Check-In Modal
+        checkInTarget?.let { log ->
+            CheckInSheet(
+                palette = palette,
+                initialTime = currentTime24(),
+                onDismiss = { checkInTarget = null },
+                onConfirm = { newTimeIn ->
+                    val updated = logs.map { if (it.id == log.id) it.copy(timeIn = newTimeIn) else it }
+                    logs = updated
+                    storage.saveLogs(updated)
+                    checkInTarget = null
+                    Toast.makeText(context, "Checked in at $newTimeIn", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+
+        // 2. Edit Trip Modal
+        editTarget?.let { log ->
+            EditTripSheet(
+                log = log,
+                palette = palette,
+                spacing = spacing,
+                onDismiss = { editTarget = null },
+                onSave = { edited ->
+                    val updated = logs.map { if (it.id == edited.id) edited else it }
+                    logs = updated
+                    storage.saveLogs(updated)
+                    editTarget = null
+                    Toast.makeText(context, "Trip record updated", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+
+        // 3. Profile Edit Modal
+        if (showProfileDialog) {
+            ProfileSheet(
+                profile = profile,
+                palette = palette,
+                onDismiss = { showProfileDialog = false },
+                onSave = { updated ->
+                    profile = updated
+                    storage.saveProfile(updated)
+                    showProfileDialog = false
+                    Toast.makeText(context, "Escort profile saved", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+
+        // 4. Vehicle Quick Lookup Modal
+        if (vehicleMatches.isNotEmpty()) {
+            ModalBottomSheet(
+                onDismissRequest = { vehicleMatches = emptyList() },
+                containerColor = palette.modal,
+                contentColor = palette.textMain
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 28.dp)
+                ) {
+                    Text(
+                        text = "VEHICLE MATCHES",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.sp,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Tap a previous record to auto-fill",
+                        fontSize = 12.sp,
+                        color = palette.textMuted,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 14.dp),
+                        textAlign = TextAlign.Center
+                    )
+                    vehicleMatches.forEach { (veh, drv) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.recessed)
+                                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onVehicleMatchSelected?.invoke(veh, drv)
+                                    vehicleMatches = emptyList()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$veh //${drv.ifBlank { "Unknown Driver" }}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                color = palette.textMain
+                            )
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = palette.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Delete Confirmation
+        deleteTarget?.let { log ->
+            ConfirmDangerDialog(
+                title = "DELETE TRIP ENTRY",
+                message = "Permanently remove this record from local logs?",
+                palette = palette,
+                onDismiss = { deleteTarget = null },
+                onConfirm = {
+                    val updated = logs.filterNot { it.id == log.id }
+                    logs = updated
+                    storage.saveLogs(updated)
+                    deleteTarget = null
+                    Toast.makeText(context, "Trip deleted", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+
+        // 6. Purge Confirmation
+        if (showPurgeDialog) {
+            ConfirmDangerDialog(
+                title = "PURGE LOCAL RECORDS",
+                message = "Delete every saved trip log from this device?",
+                palette = palette,
+                onDismiss = { showPurgeDialog = false },
+                onConfirm = {
+                    logs = emptyList()
+                    storage.saveLogs(emptyList())
+                    showPurgeDialog = false
+                    Toast.makeText(context, "All local records purged", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeaderBar(
+    title: String,
+    clockText: String,
+    activeTripsCount: Int,
+    palette: SecurPalette,
+    onStatusClick: () -> Unit
+) {
+    val pulse = rememberInfiniteTransition(label = "pulse")
+    val dotAlpha by pulse.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "dotAlpha"
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 13.sp,
+            letterSpacing = 0.7.sp,
+            color = palette.textMain
+        )
+
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(palette.card)
+                .border(1.dp, palette.border, CircleShape)
+                .clickable(onClick = onStatusClick)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .alpha(dotAlpha)
+                    .clip(CircleShape)
+                    .background(palette.success)
+            )
+            Text(
+                text = clockText,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                color = palette.textMain
+            )
+            Text(
+                text = "|",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                color = palette.textMuted
+            )
+            Text(
+                text = if (activeTripsCount > 0) "$activeTripsCount ACTIVE" else "ONLINE",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                color = palette.textMain
+            )
+        }
+    }
+    HorizontalDivider(color = palette.border.copy(alpha = 0.5f))
+}
+
+@Composable
+private fun FloatingBottomDock(
+    activeTab: NavTab,
+    logsCount: Int,
+    palette: SecurPalette,
+    onSelect: (NavTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(palette.dock)
+            .border(1.dp, palette.rimTop.copy(alpha = 0.45f), CircleShape)
+            .padding(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        NavTab.entries.forEach { tab ->
+            val selected = tab == activeTab
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) palette.segActiveBg else Color.Transparent)
+                    .clickable { onSelect(tab) },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = tab.icon,
+                        contentDescription = tab.label,
+                        tint = if (selected) palette.segActiveText else palette.textMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = tab.label,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        color = if (selected) palette.segActiveText else palette.textMuted
+                    )
+                }
+
+                if (tab == NavTab.LOGS && logsCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 4.dp, end = 14.dp)
+                            .clip(CircleShape)
+                            .background(palette.success)
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = if (logsCount > 99) "99+" else logsCount.toString(),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 9.sp,
+                            color = Color(0xFF041007)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewEntryScreen(
+    palette: SecurPalette,
+    spacing: AppSpacing,
+    escortName: String,
+    allLogs: List<TripLog>,
+    onVehicleLookup: (List<Pair<String, String>>, (String, String) -> Unit) -> Unit,
+    onSaveEntry: (TripLog) -> Unit
+) {
+    var primaryName by remember { mutableStateOf("") }
+    var direction by remember { mutableStateOf("Pick") }
+    var primaryId by remember { mutableStateOf("") }
+    var primaryDest by remember { mutableStateOf("") }
+    val extraPassengers = remember { mutableStateListOf<Passenger>() }
+    var vehNum by remember { mutableStateOf("") }
+    var driverName by remember { mutableStateOf("") }
+    var timeOut by remember { mutableStateOf("") }
+    var timeIn by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp)
+            .padding(top = 14.dp, bottom = 110.dp)
+    ) {
+        GlassCard(palette = palette, pad = spacing.cardPad) {
+            SectionTitle("PRIMARY PASSENGER", palette)
+            GlassField("FULL NAME", primaryName, { primaryName = it }, palette)
+            Spacer(Modifier.height(spacing.fieldGap))
+            FieldLabel("TRIP DIRECTION", palette)
+            SegmentedToggle(
+                options = listOf("PICK" to "Pick", "DROP" to "Drop"),
+                selectedValue = direction,
+                palette = palette,
+                onSelect = { direction = it }
+            )
+            Spacer(Modifier.height(spacing.fieldGap))
+            GlassField("ID NUMBER", primaryId, { primaryId = it }, palette, mono = true)
+            Spacer(Modifier.height(spacing.fieldGap))
+            GlassField("DESTINATION", primaryDest, { primaryDest = it }, palette)
+        }
+
+        GlassCard(palette = palette, pad = spacing.cardPad) {
+            SectionTitle("ADDITIONAL PASSENGERS", palette)
+            extraPassengers.forEachIndexed { idx, pax ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.recessed)
+                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                        .padding(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "PASSENGER ${idx + 2}",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = palette.textMuted
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(palette.dangerSoft)
+                                .border(1.dp, palette.danger.copy(alpha = 0.4f), CircleShape)
+                                .clickable { extraPassengers.removeAt(idx) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Rounded.Close, null, tint = palette.danger, modifier = Modifier.size(12.dp))
+                            Text(
+                                text = "REMOVE",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                color = palette.danger
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    GlassField("FULL NAME", pax.name, { extraPassengers[idx] = pax.copy(name = it) }, palette)
+                    Spacer(Modifier.height(8.dp))
+                    GlassField("ID NUMBER", pax.id, { extraPassengers[idx] = pax.copy(id = it) }, palette, mono = true)
+                    Spacer(Modifier.height(8.dp))
+                    GlassField("DESTINATION", pax.dest, { extraPassengers[idx] = pax.copy(dest = it) }, palette)
+                }
+            }
+            SecondaryGlassButton(
+                text = "ADD PASSENGER",
+                icon = Icons.Rounded.Add,
+                palette = palette,
+                onClick = { extraPassengers.add(Passenger()) }
+            )
+        }
+
+        GlassCard(palette = palette, pad = spacing.cardPad) {
+            SectionTitle("VEHICLE & DRIVER", palette)
+            GlassField(
+                label = "VEHICLE NUMBER",
+                value = vehNum,
+                onValueChange = { input ->
+                    vehNum = input
+                    val digits = input.filter { it.isDigit() }
+                    if (digits.length == 4) {
+                        val matches = allLogs
+                            .filter { it.vehNum.endsWith(digits) }
+                            .map { it.vehNum to it.driverName }
+                            .distinct()
+                        if (matches.isNotEmpty()) {
+                            onVehicleLookup(matches) { matchedVeh, matchedDrv ->
+                                vehNum = matchedVeh
+                                driverName = matchedDrv
+                            }
+                        }
+                    }
+                },
+                palette = palette,
+                mono = true
+            )
+            Spacer(Modifier.height(spacing.fieldGap))
+            GlassField("DRIVER NAME", driverName, { driverName = it }, palette)
+        }
+
+        GlassCard(palette = palette, pad = spacing.cardPad) {
+            SectionTitle("TIME SCHEDULE", palette)
+            TimePickerField("TIME OUT", timeOut, { timeOut = it }, palette)
+            Spacer(Modifier.height(spacing.fieldGap))
+            TimePickerField("TIME IN", timeIn, { timeIn = it }, palette)
+        }
+
+        PrimaryGlassButton(
+            text = "SAVE ENTRY",
+            icon = Icons.Rounded.Save,
+            palette = palette,
+            onClick = {
+                val paxList = buildList {
+                    add(
+                        Passenger(
+                            name = primaryName.trim().ifBlank { "Primary Passenger" },
+                            id = primaryId.trim(),
+                            dest = primaryDest.trim(),
+                            type = direction
+                        )
+                    )
+                    extraPassengers.forEach { p ->
+                        if (p.name.isNotBlank() || p.id.isNotBlank() || p.dest.isNotBlank()) {
+                            add(
+                                Passenger(
+                                    name = p.name.trim().ifBlank { "Additional Passenger" },
+                                    id = p.id.trim(),
+                                    dest = p.dest.trim(),
+                                    type = direction
+                                )
+                            )
+                        }
+                    }
+                }
+                val entry = TripLog(
+                    id = System.currentTimeMillis(),
+                    escortName = escortName.ifBlank { "Security Escort" },
+                    passengers = paxList,
+                    vehNum = vehNum.trim(),
+                    driverName = driverName.trim(),
+                    timeOut = timeOut,
+                    timeIn = timeIn,
+                    date = todayString(),
+                    timestamp = System.currentTimeMillis()
+                )
+                primaryName = ""
+                primaryId = ""
+                primaryDest = ""
+                direction = "Pick"
+                extraPassengers.clear()
+                vehNum = ""
+                driverName = ""
+                timeOut = ""
+                timeIn = ""
+                onSaveEntry(entry)
+            }
+        )
+    }
+}
+
+@Composable
+private fun LogsScreen(
+    palette: SecurPalette,
+    spacing: AppSpacing,
+    logs: List<TripLog>,
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    onCheckIn: (TripLog) -> Unit,
+    onEdit: (TripLog) -> Unit,
+    onDelete: (TripLog) -> Unit
+) {
+    val q = searchQuery.trim().lowercase(Locale.getDefault())
+    val filtered = remember(logs, q) {
+        if (q.isEmpty()) logs
+        else logs.filter { log ->
+            log.vehNum.lowercase(Locale.getDefault()).contains(q) ||
+                log.driverName.lowercase(Locale.getDefault()).contains(q) ||
+                log.passengers.any { p ->
+                    p.name.lowercase(Locale.getDefault()).contains(q) ||
+                        p.id.lowercase(Locale.getDefault()).contains(q) ||
+                        p.dest.lowercase(Locale.getDefault()).contains(q)
+                }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp),
+        contentPadding = PaddingValues(top = 14.dp, bottom = 110.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(palette.card)
+                    .border(1.dp, palette.border, CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Rounded.Search, null, tint = palette.textMuted, modifier = Modifier.size(18.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (searchQuery.isEmpty()) {
+                        Text("Search records...", color = palette.textMuted, fontSize = 15.sp)
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchChange,
+                        singleLine = true,
+                        textStyle = TextStyle(color = palette.textMain, fontSize = 15.sp),
+                        cursorBrush = SolidColor(palette.textMain),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (searchQuery.isNotEmpty()) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = palette.textMuted,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clickable { onSearchChange("") }
+                    )
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item {
+                Text(
+                    text = "NO RECORDS FOUND",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = palette.textMuted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp)
+                )
+            }
+        } else {
+            items(filtered, key = { it.id }) { log ->
+                val isActive = log.timeIn.isBlank()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(palette.card)
+                        .border(
+                            width = if (isActive) 1.5.dp else 1.dp,
+                            color = if (isActive) palette.success.copy(alpha = 0.55f) else palette.border,
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                        .padding(spacing.cardPad)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = log.date,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = palette.textMuted
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "${log.timeOut.ifBlank { "--:--" }} ›",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = palette.textMuted
+                            )
+                            if (isActive) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(palette.successSoft)
+                                        .border(1.dp, palette.success.copy(alpha = 0.45f), CircleShape)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.success)
+                                    )
+                                    Text(
+                                        text = "IN TRIP",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 10.sp,
+                                        color = palette.success
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = log.timeIn,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = palette.textMain
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = palette.border.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(vertical = 9.dp)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "PASSENGERS",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = palette.textMuted
+                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            log.passengers.forEachIndexed { idx, p ->
+                                val prefix = if (idx == 0) "[${p.type.uppercase()}] " else ""
+                                val idPart = if (p.id.isNotBlank()) " (${p.id})" else ""
+                                val destPart = if (p.dest.isNotBlank()) " › ${p.dest}" else ""
+                                Text(
+                                    text = "$prefix${p.name}$idPart$destPart",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = palette.textMain,
+                                    textAlign = TextAlign.End
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "VEHICLE",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = palette.textMuted
+                        )
+                        Text(
+                            text = "${log.vehNum.ifBlank { "N/A" }} [${log.driverName.ifBlank { "N/A" }}]",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = palette.textMain,
+                            textAlign = TextAlign.End
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = palette.border.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isActive) {
+                            ActionChip(
+                                text = "CHECK IN",
+                                icon = Icons.Rounded.CheckCircle,
+                                bg = palette.successSoft,
+                                border = palette.success.copy(alpha = 0.45f),
+                                tint = palette.success,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onCheckIn(log) }
+                            )
+                        }
+                        ActionChip(
+                            text = "EDIT",
+                            icon = Icons.Rounded.Edit,
+                            bg = palette.recessed,
+                            border = palette.border,
+                            tint = palette.textMain,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onEdit(log) }
+                        )
+                        ActionChip(
+                            text = "DELETE",
+                            icon = Icons.Rounded.Delete,
+                            bg = palette.dangerSoft,
+                            border = palette.danger.copy(alpha = 0.4f),
+                            tint = palette.danger,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onDelete(log) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfigScreen(
+    palette: SecurPalette,
+    spacing: AppSpacing,
+    profile: EscortProfile,
+    theme: AppTheme,
+    onEditProfile: () -> Unit,
+    onThemeChange: (AppTheme) -> Unit,
+    onSpacingChange: (AppSpacing) -> Unit,
+    onPickWallpaper: () -> Unit,
+    onClearWallpaper: () -> Unit,
+    onExportJson: () -> Unit,
+    onImportJson: () -> Unit,
+    onPurgeAll: () -> Unit
+) {
+    var openSection by remember { mutableIntStateOf(1) }
+
+    Column(
+        modifier = Modifier
