@@ -1,4 +1,4 @@
-package com.example.myaiapp
+lpackage com.example.myaiapp
 
 import android.app.TimePickerDialog
 import android.graphics.Bitmap
@@ -23,7 +23,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,7 +43,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -802,18 +803,45 @@ private fun LogsScreen(
     onEdit: (TripLog) -> Unit,
     onDelete: (TripLog) -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var statusFilter by remember { mutableStateOf("ALL") } // "ALL", "ACTIVE", "DONE"
+    val expandedLogIds = remember { mutableStateListOf<Long>() }
+    val collapsedDates = remember { mutableStateListOf<String>() }
+
     val q = searchQuery.trim().lowercase(Locale.getDefault())
-    val filtered = remember(logs, q) {
-        if (q.isEmpty()) logs
-        else logs.filter { log ->
-            log.vehNum.lowercase(Locale.getDefault()).contains(q) ||
+    val activeCount = remember(logs) { logs.count { it.timeIn.isBlank() } }
+    val doneCount = remember(logs) { logs.count { it.timeIn.isNotBlank() } }
+
+    val filtered = remember(logs, q, statusFilter) {
+        logs.filter { log ->
+            val isActive = log.timeIn.isBlank()
+            val matchesStatus = when (statusFilter) {
+                "ACTIVE" -> isActive
+                "DONE" -> !isActive
+                else -> true
+            }
+            val matchesQuery = q.isEmpty() ||
+                log.vehNum.lowercase(Locale.getDefault()).contains(q) ||
                 log.driverName.lowercase(Locale.getDefault()).contains(q) ||
+                log.escortName.lowercase(Locale.getDefault()).contains(q) ||
+                log.date.lowercase(Locale.getDefault()).contains(q) ||
                 log.passengers.any { p ->
                     p.name.lowercase(Locale.getDefault()).contains(q) ||
                         p.id.lowercase(Locale.getDefault()).contains(q) ||
                         p.dest.lowercase(Locale.getDefault()).contains(q)
                 }
+            matchesStatus && matchesQuery
         }
+    }
+
+    val groupedByDate = remember(filtered) {
+        val map = LinkedHashMap<String, MutableList<TripLog>>()
+        for (item in filtered) {
+            val key = item.date.ifBlank { "UNSCHEDULED" }
+            map.getOrPut(key) { mutableListOf() }.add(item)
+        }
+        map.toList()
     }
 
     LazyColumn(
@@ -823,6 +851,7 @@ private fun LogsScreen(
         contentPadding = PaddingValues(top = 14.dp, bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Search Bar
         item {
             Row(
                 modifier = Modifier
@@ -837,7 +866,7 @@ private fun LogsScreen(
                 Icon(Icons.Rounded.Search, null, tint = palette.textMuted, modifier = Modifier.size(18.dp))
                 Box(modifier = Modifier.weight(1f)) {
                     if (searchQuery.isEmpty()) {
-                        Text("Search records...", color = palette.textMuted, fontSize = 15.sp)
+                        Text("Search name, ID, vehicle, driver...", color = palette.textMuted, fontSize = 14.sp)
                     }
                     BasicTextField(
                         value = searchQuery,
@@ -861,7 +890,45 @@ private fun LogsScreen(
             }
         }
 
-        if (filtered.isEmpty()) {
+        // Filter Pills
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    "ALL" to "ALL (${logs.size})",
+                    "ACTIVE" to "IN TRIP ($activeCount)",
+                    "DONE" to "DONE ($doneCount)"
+                ).forEach { (key, label) ->
+                    val selected = statusFilter == key
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) palette.segActiveBg else palette.card)
+                            .border(
+                                1.dp,
+                                if (selected) palette.segActiveBg else palette.border,
+                                CircleShape
+                            )
+                            .clickable { statusFilter = key },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = if (selected) palette.segActiveText else palette.textMuted
+                        )
+                    }
+                }
+            }
+        }
+
+        if (groupedByDate.isEmpty()) {
             item {
                 Text(
                     text = "NO RECORDS FOUND",
@@ -875,176 +942,367 @@ private fun LogsScreen(
                 )
             }
         } else {
-            items(filtered, key = { it.id }) { log ->
-                val isActive = log.timeIn.isBlank()
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(palette.card)
-                        .border(
-                            width = if (isActive) 1.5.dp else 1.dp,
-                            color = if (isActive) palette.success.copy(alpha = 0.55f) else palette.border,
-                            shape = RoundedCornerShape(20.dp)
-                        )
-                        .padding(spacing.cardPad)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            groupedByDate.forEach { (dateLabel, dateLogs) ->
+                val isDateCollapsed = collapsedDates.contains(dateLabel)
+
+                item(key = "group_$dateLabel") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(palette.card.copy(alpha = 0.72f))
+                            .border(1.dp, palette.border, RoundedCornerShape(22.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = log.date,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            color = palette.textMuted
-                        )
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (isDateCollapsed) collapsedDates.remove(dateLabel)
+                                    else collapsedDates.add(dateLabel)
+                                }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${log.timeOut.ifBlank { "--:--" }} ›",
+                                text = dateLabel.uppercase(Locale.getDefault()),
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                color = palette.textMuted
+                                fontSize = 13.sp,
+                                letterSpacing = 0.6.sp,
+                                color = palette.textMain
                             )
-                            if (isActive) {
-                                Row(
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
                                     modifier = Modifier
-                                        .clip(CircleShape)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(palette.successSoft)
-                                        .border(1.dp, palette.success.copy(alpha = 0.45f), CircleShape)
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        .border(1.dp, palette.success.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(palette.success)
-                                    )
                                     Text(
-                                        text = "IN TRIP",
+                                        text = "${dateLogs.size} ${if (dateLogs.size == 1) "RECORD" else "RECORDS"}",
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 10.sp,
                                         color = palette.success
                                     )
                                 }
-                            } else {
-                                Text(
-                                    text = log.timeIn,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    color = palette.textMain
+                                Icon(
+                                    imageVector = if (isDateCollapsed) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                                    contentDescription = null,
+                                    tint = palette.textMuted,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
-                    }
 
-                    HorizontalDivider(
-                        color = palette.border.copy(alpha = 0.5f),
-                        modifier = Modifier.padding(vertical = 9.dp)
-                    )
+                        if (!isDateCollapsed) {
+                            dateLogs.forEachIndexed { indexInDay, log ->
+                                val isExpanded = expandedLogIds.contains(log.id)
+                                val isActive = log.timeIn.isBlank()
+                                val primary = log.passengers.firstOrNull() ?: Passenger()
+                                val dirUpper = primary.type.uppercase(Locale.getDefault()).ifBlank { "PICK" }
+                                val entryCode = "#${(log.id % 100000).toString().padStart(5, '0')}"
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "PASSENGERS",
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            color = palette.textMuted
-                        )
-                        Column(horizontalAlignment = Alignment.End) {
-                            log.passengers.forEachIndexed { idx, p ->
-                                val prefix = if (idx == 0) "[${p.type.uppercase()}] " else ""
-                                val idPart = if (p.id.isNotBlank()) " (${p.id})" else ""
-                                val destPart = if (p.dest.isNotBlank()) " › ${p.dest}" else ""
-                                Text(
-                                    text = "$prefix${p.name}$idPart$destPart",
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    color = palette.textMain,
-                                    textAlign = TextAlign.End
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(if (isExpanded) palette.cardElevated else palette.recessed)
+                                        .border(
+                                            width = if (isActive) 1.5.dp else 1.dp,
+                                            color = if (isActive) palette.success.copy(alpha = 0.55f) else palette.border,
+                                            shape = RoundedCornerShape(18.dp)
+                                        )
+                                        .clickable {
+                                            if (isExpanded) expandedLogIds.remove(log.id)
+                                            else expandedLogIds.add(log.id)
+                                        }
+                                        .padding(spacing.cardPad)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val extraCount = (log.passengers.size - 1).coerceAtLeast(0)
+                                        val titleText = if (extraCount > 0) {
+                                            "${primary.name} +$extraCount"
+                                        } else {
+                                            primary.name
+                                        }
+                                        Text(
+                                            text = titleText,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 17.sp,
+                                            color = palette.textMain,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(
+                                                    if (dirUpper == "DROP") palette.card else palette.successSoft
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (dirUpper == "DROP") palette.border else palette.success.copy(alpha = 0.45f),
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = dirUpper,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 10.sp,
+                                                color = if (dirUpper == "DROP") palette.textMuted else palette.success
+                                            )
+                                        }
+                                    }
+
+                                    val subLine = buildList {
+                                        if (primary.id.isNotBlank()) add("ID: ${primary.id}")
+                                        if (primary.dest.isNotBlank()) add(primary.dest)
+                                    }.joinToString("  ")
+                                    if (subLine.isNotBlank()) {
+                                        Text(
+                                            text = subLine,
+                                            fontSize = 12.sp,
+                                            color = palette.textMuted,
+                                            modifier = Modifier.padding(top = 4.dp)
+                                        )
+                                    }
+
+                                    if (!isExpanded) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${log.timeOut.ifBlank { "--:--" }} -> ${log.timeIn.ifBlank { "IN TRIP" }}",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 12.sp,
+                                                color = if (isActive) palette.success else palette.textMuted
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                tint = palette.textMuted,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else {
+                                        HorizontalDivider(
+                                            color = palette.border.copy(alpha = 0.55f),
+                                            modifier = Modifier.padding(vertical = 12.dp)
+                                        )
+
+                                        DetailKeyValueRow("VEHICLE", log.vehNum.ifBlank { "N/A" }, palette, mono = true)
+                                        Spacer(Modifier.height(10.dp))
+                                        DetailKeyValueRow(
+                                            "TIME",
+                                            "${log.timeOut.ifBlank { "--:--" }} -> ${log.timeIn.ifBlank { "IN TRIP" }}",
+                                            palette,
+                                            mono = true
+                                        )
+                                        Spacer(Modifier.height(10.dp))
+                                        DetailKeyValueRow("DRIVER", log.driverName.ifBlank { "N/A" }, palette, mono = false)
+
+                                        if (log.passengers.size > 1) {
+                                            Spacer(Modifier.height(10.dp))
+                                            val paxListText = log.passengers.drop(1).joinToString(", ") { pax ->
+                                                val idTag = if (pax.id.isNotBlank()) " (${pax.id})" else ""
+                                                val destTag = if (pax.dest.isNotBlank()) " -> ${pax.dest}" else ""
+                                                "${pax.name}$idTag$destTag"
+                                            }
+                                            DetailKeyValueRow("MORE PAX", paxListText, palette, mono = false)
+                                        }
+
+                                        HorizontalDivider(
+                                            color = palette.border.copy(alpha = 0.55f),
+                                            modifier = Modifier.padding(vertical = 12.dp)
+                                        )
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "ENTRY $entryCode",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                                letterSpacing = 0.6.sp,
+                                                color = palette.textMuted
+                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.KeyboardArrowUp,
+                                                    contentDescription = null,
+                                                    tint = palette.textMuted,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = "COLLAPSE",
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 11.sp,
+                                                    color = palette.textMuted
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(Modifier.height(12.dp))
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            ExpandedActionTile(
+                                                label = "EDIT",
+                                                icon = Icons.Rounded.Edit,
+                                                bg = palette.recessed,
+                                                border = palette.border,
+                                                tint = palette.textMuted,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = { onEdit(log) }
+                                            )
+
+                                            if (isActive) {
+                                                ExpandedActionTile(
+                                                    label = "CHECK IN",
+                                                    icon = Icons.Rounded.CheckCircle,
+                                                    bg = palette.successSoft,
+                                                    border = palette.success.copy(alpha = 0.45f),
+                                                    tint = palette.success,
+                                                    modifier = Modifier.weight(1f),
+                                                    onClick = { onCheckIn(log) }
+                                                )
+                                            } else {
+                                                ExpandedActionTile(
+                                                    label = "COPY",
+                                                    icon = Icons.Rounded.ContentCopy,
+                                                    bg = palette.recessed,
+                                                    border = palette.border,
+                                                    tint = palette.textMuted,
+                                                    modifier = Modifier.weight(1f),
+                                                    onClick = {
+                                                        val summary = buildString {
+                                                            appendLine("${log.date} | $entryCode")
+                                                            appendLine("Passenger: ${primary.name} [$dirUpper] ID:${primary.id} -> ${primary.dest}")
+                                                            appendLine("Vehicle: ${log.vehNum} | Driver: ${log.driverName}")
+                                                            append("Time: ${log.timeOut.ifBlank { "--:--" }} -> ${log.timeIn.ifBlank { "IN TRIP" }}")
+                                                        }
+                                                        clipboard.setText(AnnotatedString(summary))
+                                                        Toast.makeText(context, "Record copied", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                )
+                                            }
+
+                                            ExpandedActionTile(
+                                                label = "DELETE",
+                                                icon = Icons.Rounded.Delete,
+                                                bg = palette.dangerSoft,
+                                                border = palette.danger.copy(alpha = 0.45f),
+                                                tint = palette.danger,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = { onDelete(log) }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (indexInDay < dateLogs.lastIndex) {
+                                    Spacer(Modifier.height(2.dp))
+                                }
                             }
                         }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "VEHICLE",
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            color = palette.textMuted
-                        )
-                        Text(
-                            text = "${log.vehNum.ifBlank { "N/A" }} [${log.driverName.ifBlank { "N/A" }}]",
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp,
-                            color = palette.textMain,
-                            textAlign = TextAlign.End
-                        )
-                    }
-
-                    HorizontalDivider(
-                        color = palette.border.copy(alpha = 0.5f),
-                        modifier = Modifier.padding(vertical = 10.dp)
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (isActive) {
-                            ActionChip(
-                                text = "CHECK IN",
-                                icon = Icons.Rounded.CheckCircle,
-                                bg = palette.successSoft,
-                                border = palette.success.copy(alpha = 0.45f),
-                                tint = palette.success,
-                                modifier = Modifier.weight(1f),
-                                onClick = { onCheckIn(log) }
-                            )
-                        }
-                        ActionChip(
-                            text = "EDIT",
-                            icon = Icons.Rounded.Edit,
-                            bg = palette.recessed,
-                            border = palette.border,
-                            tint = palette.textMain,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onEdit(log) }
-                        )
-                        ActionChip(
-                            text = "DELETE",
-                            icon = Icons.Rounded.Delete,
-                            bg = palette.dangerSoft,
-                            border = palette.danger.copy(alpha = 0.4f),
-                            tint = palette.danger,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onDelete(log) }
-                        )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DetailKeyValueRow(
+    label: String,
+    value: String,
+    palette: SecurPalette,
+    mono: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            letterSpacing = 0.7.sp,
+            color = palette.textMuted
+        )
+        Text(
+            text = value,
+            fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
+            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            color = palette.textMain,
+            textAlign = TextAlign.End
+        )
+    }
+}
+
+@Composable
+private fun ExpandedActionTile(
+    label: String,
+    icon: ImageVector,
+    bg: Color,
+    border: Color,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .height(64.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = label,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp,
+            letterSpacing = 0.5.sp,
+            color = tint
+        )
     }
 }
 
@@ -1563,38 +1821,6 @@ private fun SecondaryGlassButton(
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
             fontSize = 11.sp
-        )
-    }
-}
-
-@Composable
-private fun ActionChip(
-    text: String,
-    icon: ImageVector,
-    bg: Color,
-    border: Color,
-    tint: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = modifier
-            .height(42.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .border(1.dp, border, CircleShape)
-            .clickable(onClick = onClick),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(5.dp))
-        Text(
-            text = text,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 10.sp,
-            color = tint
         )
     }
 }
