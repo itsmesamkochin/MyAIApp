@@ -1,4 +1,4 @@
-lpackage com.example.myaiapp
+package com.example.myaiapp
 
 import android.app.TimePickerDialog
 import android.graphics.Bitmap
@@ -1175,7 +1175,7 @@ private fun LogsScreen(
                                                 label = "EDIT",
                                                 icon = Icons.Rounded.Edit,
                                                 bg = palette.recessed,
-                                                border = palette.border,
+                                                borderColor = palette.border,
                                                 tint = palette.textMuted,
                                                 modifier = Modifier.weight(1f),
                                                 onClick = { onEdit(log) }
@@ -1186,7 +1186,7 @@ private fun LogsScreen(
                                                     label = "CHECK IN",
                                                     icon = Icons.Rounded.CheckCircle,
                                                     bg = palette.successSoft,
-                                                    border = palette.success.copy(alpha = 0.45f),
+                                                    borderColor = palette.success.copy(alpha = 0.45f),
                                                     tint = palette.success,
                                                     modifier = Modifier.weight(1f),
                                                     onClick = { onCheckIn(log) }
@@ -1196,7 +1196,7 @@ private fun LogsScreen(
                                                     label = "COPY",
                                                     icon = Icons.Rounded.ContentCopy,
                                                     bg = palette.recessed,
-                                                    border = palette.border,
+                                                    borderColor = palette.border,
                                                     tint = palette.textMuted,
                                                     modifier = Modifier.weight(1f),
                                                     onClick = {
@@ -1216,7 +1216,7 @@ private fun LogsScreen(
                                                 label = "DELETE",
                                                 icon = Icons.Rounded.Delete,
                                                 bg = palette.dangerSoft,
-                                                border = palette.danger.copy(alpha = 0.45f),
+                                                borderColor = palette.danger.copy(alpha = 0.45f),
                                                 tint = palette.danger,
                                                 modifier = Modifier.weight(1f),
                                                 onClick = { onDelete(log) }
@@ -1272,7 +1272,7 @@ private fun ExpandedActionTile(
     label: String,
     icon: ImageVector,
     bg: Color,
-    border: Color,
+    borderColor: Color,
     tint: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -1282,7 +1282,7 @@ private fun ExpandedActionTile(
             .height(64.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(14.dp))
+            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
